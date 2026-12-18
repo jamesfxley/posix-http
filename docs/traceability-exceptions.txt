@@ -1,0 +1,2 @@
+# Requirements no source file can cite (EN-02.7).
+emb_http:AR-2: review of the TX path; no runtime counter establishes the copy design.
