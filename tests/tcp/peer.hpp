@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-#include <sys/types.h>
-
 #include <cstdint>
 #include <span>
+
+#include <sys/types.h>
 
 /// \file peer.hpp
 /// A blocking-connect, non-blocking-I/O TCP client for the loopback tests. It

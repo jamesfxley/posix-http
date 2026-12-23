@@ -1,13 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "posix_http/tcp/posix_transport.hpp"
 
-#include <gtest/gtest.h>
-#include <sys/resource.h>
-#include <sys/socket.h>
-#include <sys/types.h>
-#include <sys/wait.h>
-#include <unistd.h>
-
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -22,8 +15,16 @@
 #include <thread>
 #include <vector>
 
+#include <gtest/gtest.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
 #include "emb_http/config/sizing.hpp"
 #include "emb_http/tcp/connection_id.hpp"
+#include "emb_http/tcp/detail/completion_lock.hpp"
 #include "emb_http/tcp/tcp_transport.hpp"
 #include "emb_util/heap/heap_watermark.hpp"
 #include "peer.hpp"

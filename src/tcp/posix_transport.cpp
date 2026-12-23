@@ -1,16 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "posix_http/tcp/posix_transport.hpp"
 
-#include <asm-generic/socket.h>  // where include-cleaner finds SOL_SOCKET, SO_*
-#include <fcntl.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <sys/poll.h>  // where include-cleaner finds pollfd and POLL*
-#include <sys/socket.h>
-#include <sys/types.h>
-#include <unistd.h>
-
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -22,6 +12,16 @@
 #include <memory>
 #include <mutex>
 #include <span>
+
+#include <asm-generic/socket.h>  // where include-cleaner finds SOL_SOCKET, SO_*
+#include <fcntl.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/poll.h>  // where include-cleaner finds pollfd and POLL*
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <unistd.h>
 
 #include "emb_http/config/sizing.hpp"
 #include "emb_http/tcp/tcp_transport.hpp"
@@ -458,7 +458,8 @@ bool PosixTransport::accept_pending() {
             // acquire() just issued this id, so a null slot breaks the slot
             // invariant. A socket that cannot take TCP_NODELAY (AR-8) is
             // refused rather than served with Nagle on.
-            clients_.release(id);
+            // release() reports a stale id, which this one is not.
+            static_cast<void>(clients_.release(id));
             close_with_reset(fd);
             continue;
         }

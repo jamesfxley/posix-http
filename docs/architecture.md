@@ -3,10 +3,10 @@
 This guide describes the POSIX transport. The portable core, meaning the HTTP
 service, parser, slot table, deadline scheduler, `TxRing`, sizing
 configuration and `FakeTcpTransport`, is documented in
-[emb-http's architecture](https://github.com/jamesfxley/emb-http/blob/v0.1.1/docs/architecture.md).
+[emb-http's architecture](https://github.com/jamesfxley/emb-http/blob/v0.2.0/docs/architecture.md).
 Requirement IDs of this repository refer to the
 [technical specification](technical-specification.md); `emb_http:` IDs are
-emb-http's at v0.1.1 (EN-02.8).
+emb-http's at v0.2.0 (EN-02.8).
 
 ```
              handlers (your code)
@@ -130,6 +130,7 @@ exception.
 | Concern | Host-tested (GoogleTest) |
 |---|---|
 | POSIX transport (`PosixTransport`) over loopback sockets with a real peer | `posix_http_tcp_tests` |
+| Discarded results of `listen()` and `send()` | `posix_http_refuses_discarded_listen`, `posix_http_refuses_discarded_send`: each passes when its source does not compile |
 | Documentation examples | `posix_http_doc_examples`, compiled without linking |
 | Installed package | the `consumer` gate, once per profile |
 | Portable core | emb-http's own tests |

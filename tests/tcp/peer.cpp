@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: MIT
 #include "peer.hpp"
 
-#include <asm-generic/socket.h>  // where include-cleaner finds SOL_SOCKET, SO_*
-#include <netdb.h>
-#include <sys/socket.h>
-#include <sys/types.h>
-#include <unistd.h>
-
 #include <array>
 #include <cerrno>
 #include <charconv>
 #include <cstdint>
 #include <memory>
 #include <span>
+
+#include <asm-generic/socket.h>  // where include-cleaner finds SOL_SOCKET, SO_*
+#include <netdb.h>
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <unistd.h>
 
 namespace posix_http::tcp_test {
 

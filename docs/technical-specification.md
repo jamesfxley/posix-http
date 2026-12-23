@@ -2,14 +2,15 @@
 
 **Status:** Normative.
 
-Section numbers match emb-http's specification, and this repository's AR IDs
-use numbers emb-http does not, so gaps in the numbering are deliberate.
+Section numbers match emb-http's specification, so gaps in the numbering are
+deliberate. An AR number here can name another requirement in emb-http, as
+AR-15 does; the prefix `emb_http:` tells them apart.
 
 This specification defines the requirements of the POSIX transport adapter,
 `PosixTransport`. The portable core it serves, including the HTTP parser,
 router, response writer, keep-alive and timeout policy and statistics, is
 [emb-http](https://github.com/jamesfxley/emb-http). Its
-[specification at `v0.1.1`](https://github.com/jamesfxley/emb-http/blob/v0.1.1/docs/technical-specification.md)
+[specification at `v0.2.0`](https://github.com/jamesfxley/emb-http/blob/v0.2.0/docs/technical-specification.md)
 owns the requirements this repository conforms to under the IDs they carry
 there. This document cites them as `emb_http:<ID>` (EN-02.8) and does not
 define them again; an unqualified ID is this repository's.
@@ -28,7 +29,7 @@ implementation.
 | | |
 |---|---|
 | Host transport | `PosixTransport` (`posix_http::tcp`) serves from a Linux host over non-blocking POSIX sockets, driven by the application's own thread through `poll_once()`. It carries emb-http's `ITcpTransport` contract and the host tests of §12. |
-| Core | emb-http at the revision `CMakeLists.txt` pins, `v0.1.1`. Its public API is `namespace emb_http` under the `emb_http/` header prefix. |
+| Core | emb-http at the revision `CMakeLists.txt` pins, `v0.2.0`. Its public API is `namespace emb_http` under the `emb_http/` header prefix. |
 | Profile | emb-http's `EMB_HTTP_PROFILE`, set by the consumer. This repository declares none. |
 | Protocol | The HTTP/1.1 server subset of emb-http's §9; HTTP/1.0 clients are supported. |
 | Out of scope | Hosts other than Linux (FW-5); firmware and lwIP transports, which another repository holds; TLS/HTTPS; HTTP/2+; client-side HTTP; wall-clock time. |
@@ -72,6 +73,7 @@ the transport does for each it meets is in the table that follows them.
 | `emb_http:AR-4` | Connection handles are the core's `{slot index, generation}` IDs, never a file descriptor. |
 | `emb_http:AR-7` | The clock is `std::chrono::steady_clock` (`CLOCK_MONOTONIC`) in milliseconds, truncated to 32 bits. |
 | `emb_http:AR-9` | `signal_completion()` wakes `poll_once()` from any thread and from a signal handler. The completion lock is a `std::mutex`, so `respond()` is not signal-handler safe, only `signal_completion()` is. |
+| `emb_http:AR-17` | `listen()` returns false when the call did not start a listener, also when the transport already listens, and `send()` returns the bytes it accepted. Both results are `[[nodiscard]]` on `PosixTransport` too, because an override does not inherit the attribute. |
 
 ## 7. Boundary enforcement (BR)
 
@@ -104,8 +106,10 @@ refused, and the disconnect reasons it classifies (`peer_closed`,
 ## 12. Traceability matrix
 
 Host-side tests are named by their CTest target. The target the rows below cite
-is `posix_http_tcp_tests` (the transport over loopback sockets with a real
-peer socket, in `tests/tcp/`). The `consumer` gate cases are cited by name.
+is `posix_http_tcp_tests` (the transport over loopback sockets with a real peer
+socket, in `tests/tcp/`). The two `posix_http_refuses_discarded_*` cases are
+CTest tests that a source does not compile. The `consumer` gate cases are cited
+by name.
 
 The POSIX tests do not cover the `EINTR` return of `poll_once()`, the IPv4-only
 fallback of `PosixTransport::listen()` or its failure when `getsockname()`
@@ -116,7 +120,7 @@ memory.
 Requirement IDs are cited in the code and tests that implement and exercise
 them; review checks these citations (EN-02.1). The first three rows are this
 repository's requirements. Every other row is an emb-http requirement at
-`v0.1.1`, cited `emb_http:<ID>` (EN-02.8), and lists only the evidence this
+`v0.2.0`, cited `emb_http:<ID>` (EN-02.8), and lists only the evidence this
 repository holds; emb-http's own matrix lists the core's tests.
 
 | Req | Test(s) | Pass criterion |
@@ -129,6 +133,7 @@ repository holds; emb-http's own matrix lists the core's tests.
 | `emb_http:AR-4` | `posix_http_tcp_tests` — `StaleIdsAreInert`, `AReusedSlotStartsClean` | `PosixTransport` ignores every operation on a stale id, including after its slot is reused with a new generation. A slot reused by a later connection starts with an empty ring and no unconsumed bytes. The slot table's own tests are emb-http's. |
 | `emb_http:AR-7` | `posix_http_tcp_tests` — `DeadlinesHoldAcrossTheClockWrap`, `PollOnceWakesForTheNearestDeadline`, `ExpiredDeadlinesFireInTheCallThatAWakeUpEnds` | `poll_once()` crosses the 2³² ms wrap without firing a deadline early or late and wakes for a deadline well before its own timeout. An expired deadline fires in the call that a wake-up ends. The wrap arithmetic itself (`ms_until_next()`, `TimeReachedTest`) is tested in emb-http. |
 | `emb_http:AR-9` | `posix_http_tcp_tests` — `SignalFromAnotherThreadWakesPollOnce`, `SignalCompletionNeverBlocksAndCoalesces`, `CompletionLockExcludesOtherThreads`, `SignalCompletionIsSafeFromASignalHandler`, `ADeferredResponseCompletedFromAnotherThreadIsSent` | `signal_completion()` from another thread wakes `poll_once()` and `on_poll()` runs on the polling thread; 200,000 signals neither block nor cost more than one `on_poll()`; the completion lock excludes two threads (ThreadSanitizer clean); the call preserves `errno` from a signal handler; a deferred `respond()` from another thread is sent over real sockets. |
+| `emb_http:AR-17` | `posix_http_tcp_tests` — `ListenReportsTheEphemeralPortItBound`, `ListenFailsForAPortInUse`, `SendAcceptsPartiallyAndResumesOnWritable`; CTest `posix_http_refuses_discarded_listen`, `posix_http_refuses_discarded_send` | A second `listen()` and one on a port in use return false; `send()` returns the bytes it accepted. A call on a `PosixTransport` object that discards either result does not compile under `-Werror`. Clang also refuses the call through a reference or a pointer; GCC does not report it there, because the call is virtual. |
 | `emb_http:RR-3` | `posix_http_tcp_tests` — `ASlotShortageRefusesTheExtraConnection` | With every slot taken the connection past the cap is accepted and closed with RST, `on_refused()` fires once, and the others are unaffected. |
 | `emb_http:BR-1..BR-11` | `posix_http_tcp_tests` — `ASlotShortageRefusesTheExtraConnection` (`emb_http:BR-6`) | `emb_http:BR-6` is the connection cap: the connection past the cap is accepted and closed with a reset, and no HTTP bytes follow. The other boundary rules are emb-http's parser and headers tests. |
 | `emb_http:TR-1` | `posix_http_tcp_tests` — `EachTimeoutKindTearsDownWithItsReason` | On the POSIX transport the deadline fires at its time and not before, with the reason of its kind, on a test-owned clock. |
@@ -142,14 +147,14 @@ repository holds; emb-http's own matrix lists the core's tests.
 
 ### Obligations on adapters that this repository does not yet meet
 
-emb-http `v0.1.1` asks every adapter to implement the abstract
-`emb_http::bench::Platform`, so that its one bench library and driver measure
+emb-http `v0.2.0` asks every adapter to implement the abstract
+`emb_http::bench::IPlatform`, so that its one bench library and driver measure
 the adapter under the same names (`emb_http:AR-14`), and to report the
-durations of its lock holds through `Platform::lock_hold_stats()`
+durations of its lock holds through `IPlatform::lock_hold_stats()`
 (`emb_http:AR-3`), including the receive timing of `emb_http:PR-2`. It also
 asks each adapter's specification to state the targets emb-http leaves to the
 adapter: `emb_http:PR-1` and `emb_http:PR-3` to `emb_http:PR-7`. This
-repository has no `Platform` for `PosixTransport`, so it meets none of these:
+repository has no `IPlatform` for `PosixTransport`, so it meets none of these:
 it reports no lock-hold durations or receive timing, and the targets of
 `emb_http:PR-1` and `emb_http:PR-3` to `emb_http:PR-7` are undeclared.
 
@@ -164,9 +169,10 @@ the adapter-supplied fields of `emb_http:OR-2` (`alloc_failures`) and
 in [future-work.md](future-work.md).
 
 The other emb-http requirements, `emb_http:AR-11`, `emb_http:AR-13`,
-`emb_http:BR-12` to `emb_http:BR-14`, `emb_http:NR-1` to `emb_http:NR-10` and
-`emb_http:OR-3`, belong wholly to the core or to the bench library. This
-repository adds nothing to them.
+`emb_http:AR-15`, `emb_http:AR-18`, `emb_http:AR-19`, `emb_http:BR-12` to
+`emb_http:BR-14`, `emb_http:NR-1` to `emb_http:NR-10` and `emb_http:OR-3`,
+belong wholly to the core or to the bench library. This repository adds nothing
+to them.
 
 The installed package is checked by the `consumer` gate cases `default` and
 `p8-rp2350` in `house.toml`: a relocated consumer finds the package, links

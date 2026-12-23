@@ -2,7 +2,7 @@
 
 This guide covers serving from a Linux host with `PosixTransport`. Routes,
 body modes, keep-alive, timeouts and limits are emb-http's; see its [usage
-guide](https://github.com/jamesfxley/emb-http/blob/v0.1.1/docs/usage-guide.md).
+guide](https://github.com/jamesfxley/emb-http/blob/v0.2.0/docs/usage-guide.md).
 
 ## Serving from a Linux host
 
@@ -15,10 +15,11 @@ reference to it before handing it over.
 <!-- example: posix_serving -->
 ```cpp
 #include <atomic>
-#include <emb_http/emb_http.hpp>
 #include <memory>
-#include <posix_http/tcp/posix_transport.hpp>
 #include <utility>
+
+#include "emb_http/emb_http.hpp"
+#include "posix_http/tcp/posix_transport.hpp"
 
 std::atomic<bool> stop_requested{false};  // set by another thread or a signal handler
 
@@ -27,8 +28,8 @@ posix_http::PosixTransport& loop = *transport;  // the service owns the transpor
 auto server = std::make_unique<emb_http::HttpService>(std::move(transport));
 const bool routed = server->add_route(
     "GET", "/status",
-    [](const emb_http::HTTPRequestView&, emb_http::HTTPResponse& res) {
-        res.set_body("ok");
+    [](const emb_http::HttpRequestView&, emb_http::HttpResponse& res) {
+        static_cast<void>(res.set_body("ok"));
         return emb_http::Disposition::COMPLETE;
     });
 if (!routed || !server->start(8080)) { /* the route or the port failed */ }
