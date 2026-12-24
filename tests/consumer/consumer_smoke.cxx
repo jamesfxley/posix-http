@@ -8,7 +8,12 @@
 
 #include "emb_http/emb_http.hpp"
 #include "emb_http/testing/fake_tcp_transport.hpp"
-#include "posix_http/tcp/posix_transport.hpp"
+#include "posix_http/posix_http.hpp"
+
+// The installed headers and the package version agree (AR-21).
+static_assert(posix_http::VERSION_MAJOR == POSIX_HTTP_FOUND_VERSION_MAJOR &&
+              posix_http::VERSION_MINOR == POSIX_HTTP_FOUND_VERSION_MINOR &&
+              posix_http::VERSION_PATCH == POSIX_HTTP_FOUND_VERSION_PATCH);
 
 namespace {
 

@@ -23,10 +23,19 @@ target_link_libraries(consumer_smoke PRIVATE
     emb_http::tcp
     emb_http::http
     emb_http::testing
+    posix_http::core
     posix_http::tcp
 )
 
 target_compile_features(consumer_smoke PRIVATE cxx_std_20)
+
+# The source asserts that the installed headers carry the version of the package
+# that was found.
+target_compile_definitions(consumer_smoke PRIVATE
+    POSIX_HTTP_FOUND_VERSION_MAJOR=${posix_http_VERSION_MAJOR}
+    POSIX_HTTP_FOUND_VERSION_MINOR=${posix_http_VERSION_MINOR}
+    POSIX_HTTP_FOUND_VERSION_PATCH=${posix_http_VERSION_PATCH}
+)
 
 # Warnings fail here, in installed headers too, because .lintignore excludes
 # this unit from clang-tidy.

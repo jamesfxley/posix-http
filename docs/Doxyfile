@@ -6,4 +6,4 @@
 
 PROJECT_NAME  = posix-http
 PROJECT_BRIEF = "POSIX socket transport for emb-http"
-INPUT         = src/tcp/include
+INPUT         = include

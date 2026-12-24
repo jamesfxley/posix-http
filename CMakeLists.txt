@@ -10,7 +10,7 @@ house_cxx_common_settings(OFF)
 # Every compiled source is owned, so -Werror applies to all of them.
 house_cxx_add_strict_target(posix_http_strict)
 
-# Sanitizers are set before creating GoogleTest so both sides of library
+# Sanitisers are set before creating GoogleTest so both sides of library
 # boundaries are instrumented.
 house_cxx_enable_sanitizers(POSIX_HTTP)
 
@@ -49,6 +49,7 @@ if(POSIX_HTTP_ENABLE_TESTS)
 endif()
 
 if(POSIX_HTTP_ENABLE_INSTALL)
+    # The installed package serves a consumer on its own (AR-21).
     # house_cxx_install_package strips the namespace prefix so imported
     # targets match source targets.
     house_cxx_install_package(
@@ -56,6 +57,7 @@ if(POSIX_HTTP_ENABLE_INSTALL)
         NAMESPACE posix_http
         TARGETS
             posix_http_strict
+            posix_http_core
             posix_http_tcp
         DEPENDS emb_http
     )

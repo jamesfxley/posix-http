@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-#include "posix_http/tcp/posix_transport.hpp"
+#include "posix_http/posix_transport.hpp"
 
 #include <algorithm>
 #include <array>
@@ -25,12 +25,16 @@
 
 #include "emb_http/config/sizing.hpp"
 #include "emb_http/tcp/tcp_transport.hpp"
+#include "posix_http/posix_http.hpp"
 
-/// \file posix_transport.cpp
-/// Transport over non-blocking POSIX sockets. The header documents the
-/// threading contract and the semantics of the receive window and drain close.
+// The header documents the threading contract and the semantics of the receive
+// window and drain close.
 
 namespace posix_http {
+
+static_assert(VERSION_MAJOR == POSIX_HTTP_CMAKE_VERSION_MAJOR);
+static_assert(VERSION_MINOR == POSIX_HTTP_CMAKE_VERSION_MINOR);
+static_assert(VERSION_PATCH == POSIX_HTTP_CMAKE_VERSION_PATCH);
 
 namespace {
 
@@ -88,12 +92,15 @@ emb_http::DisconnectReason reason_for_error(int error) noexcept {
                : emb_http::DisconnectReason::ABORTED;
 }
 
-// Holds a flag set for the lifetime of the scope.
+// Holds a flag set for the lifetime of the scope, then restores its value, so
+// that scopes nest.
 class FlagScope {
    public:
-    explicit FlagScope(bool& flag) noexcept : flag_(flag) { flag_ = true; }
+    explicit FlagScope(bool& flag) noexcept : flag_(flag), before_(flag) {
+        flag_ = true;
+    }
 
-    ~FlagScope() { flag_ = false; }
+    ~FlagScope() { flag_ = before_; }
 
     FlagScope(const FlagScope&) = delete;
     FlagScope& operator=(const FlagScope&) = delete;
@@ -102,6 +109,7 @@ class FlagScope {
 
    private:
     bool& flag_;
+    bool before_;
 };
 
 // accept4() failures that leave the connection queued, so the listener stays
@@ -236,6 +244,7 @@ bool PosixTransport::listen(std::uint16_t port) {
 }
 
 void PosixTransport::close_server() {
+    const FlagScope no_polling(no_polling_);  // a disconnect callback may run
     close_all_clients();
     close_fd(listen_fd_);
     bound_port_ = 0;
@@ -243,6 +252,8 @@ void PosixTransport::close_server() {
 }
 
 void PosixTransport::close_client(ConnectionId client) {
+    // Set before the callback scope, which delivers a disconnect as it ends.
+    const FlagScope no_polling(no_polling_);
     const CallbackScope scope(*this);
     close_client_impl(client);
     const Slot* slot = clients_.get(client);
@@ -348,10 +359,10 @@ int PosixTransport::wait_ms(std::uint32_t timeout_ms) const {
 }
 
 PollStatus PosixTransport::poll_once(std::uint32_t timeout_ms) {
-    if (polling_) {
+    if (no_polling_) {
         return PollStatus::FAILED;  // called from a callback
     }
-    const FlagScope polling(polling_);
+    const FlagScope no_polling(no_polling_);
     if (listen_fd_ < 0) {
         return PollStatus::NOT_LISTENING;
     }
