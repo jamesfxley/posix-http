@@ -1059,8 +1059,8 @@ TEST_F(PosixTransportTest, PollOnceFromADisconnectInCloseServerReturnsFailed) {
 }
 
 // close_client() ends a connection that the peer has reset at once, and reports
-// it before it returns. A poll from that callback is refused, and polling works
-// again afterwards (AR-20).
+// it as PEER_RESET before it returns (emb_http:OR-1). A poll from that callback
+// is refused, and polling works again afterwards (AR-20).
 TEST_F(PosixTransportTest,
        CloseClientOnAResetConnectionReportsBeforeItReturns) {
     ConnectionId id;
@@ -1069,7 +1069,8 @@ TEST_F(PosixTransportTest,
     PollStatus inner = PollStatus::IDLE;
     events.disconnect_hook = [&] { inner = transport.poll_once(0); };
     transport.close_client(id);
-    EXPECT_EQ(events.disconnects.size(), 1U);
+    ASSERT_EQ(events.disconnects.size(), 1U);
+    EXPECT_EQ(last_reason(), DisconnectReason::PEER_RESET);
     EXPECT_FALSE(transport.is_open(id));
     EXPECT_EQ(inner, PollStatus::FAILED);
     EXPECT_NE(transport.poll_once(0), PollStatus::FAILED);

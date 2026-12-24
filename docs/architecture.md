@@ -81,8 +81,9 @@ Peer FIN, peer RST, timeouts, drained close and `close_server()` all reach
 `TransportBase::teardown()`. It disarms the deadline, closes the socket,
 advances the slot generation and reports a typed disconnect reason. A write
 that finds the peer gone, by reset or by close, is reported as `peer_reset`
-and raises no `SIGPIPE`. The transport closes a socket with queued bytes only
-after the ring has drained, except on a timeout, which resets the peer.
+and raises no `SIGPIPE`. A `close_client()` that finds the connection reset is
+reported as `peer_reset` too. The transport closes a socket with queued bytes
+only after the ring has drained, except on a timeout, which resets the peer.
 
 ## RX path
 

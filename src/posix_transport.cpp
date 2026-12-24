@@ -92,6 +92,14 @@ emb_http::DisconnectReason reason_for_error(int error) noexcept {
                : emb_http::DisconnectReason::ABORTED;
 }
 
+// Fetches and clears the socket's pending error: zero when none is pending.
+int take_socket_error(int fd) noexcept {
+    int error = 0;
+    socklen_t length = sizeof error;
+    static_cast<void>(::getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length));
+    return error;
+}
+
 // Holds a flag set for the lifetime of the scope, then restores its value, so
 // that scopes nest.
 class FlagScope {
@@ -507,10 +515,7 @@ void PosixTransport::service_slot(ConnectionId id, int revents) {
         // On Linux a held-off socket that has not failed was seen to report
         // POLLHUP only with an error pending (observed, UNCONFIRMED against
         // kernel or poll(2) documentation), so no test reaches the zero case.
-        int error = 0;
-        socklen_t length = sizeof error;
-        static_cast<void>(
-            ::getsockopt(slot->fd, SOL_SOCKET, SO_ERROR, &error, &length));
+        const int error = take_socket_error(slot->fd);
         teardown(id, error == 0 ? emb_http::DisconnectReason::PEER_CLOSED
                                 : reason_for_error(error));
     }
@@ -580,7 +585,13 @@ void PosixTransport::advance_close(ConnectionId id) {
     }
     if (slot->tx.empty() && !slot->write_shutdown) {
         if (::shutdown(slot->fd, SHUT_WR) != 0) {
-            teardown(id, reason_for_error(errno));
+            // On a connection that the peer has reset, shutdown() was seen to
+            // fail with ENOTCONN and leave the reset as the pending error
+            // (observed on Linux, UNCONFIRMED against its documentation). The
+            // pending error names the cause, so it comes first.
+            const int refusal = errno;
+            const int cause = take_socket_error(slot->fd);
+            teardown(id, reason_for_error(cause != 0 ? cause : refusal));
             return;
         }
         slot->write_shutdown = true;
