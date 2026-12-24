@@ -1,2 +1,4 @@
-# One suppression ceiling per language (EN-00.6).
-cxx = 3
+# One suppression ceiling per language (EN-00.6): the three rows of
+# deviations.md, and the export block that CXX-13.1 prescribes for the umbrella
+# header.
+cxx = 4
