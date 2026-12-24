@@ -1,26 +1,17 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-#include <array>
-#include <cstddef>
-#include <cstdint>
-#include <mutex>
-#include <span>
-
-#include "emb_http/config/sizing.hpp"
-#include "emb_http/tcp/tcp_transport.hpp"
-#include "emb_http/tcp/transport_base.hpp"
-#include "emb_http/util/tx_ring.hpp"
-
 /// \file posix_transport.hpp
 /// Transport over non-blocking POSIX TCP sockets for Linux hosts, driven by
 /// the application through poll_once() (emb_http:AR-1, emb_http:AR-4,
 /// emb_http:AR-5, emb_http:AR-6, AR-15, AR-16).
 ///
 /// The application owns the thread. It calls poll_once() in a loop, and every
-/// event callback runs on that thread, inside poll_once(). The transport
-/// starts no thread. Readiness comes from poll(2), and a self-pipe lets
-/// another thread wake the loop (signal_completion()).
+/// event callback runs on that thread: inside poll_once(), or, for a
+/// disconnect, inside a close_client() or close_server() call that ends the
+/// connection at once (AR-20). The transport starts no thread. Readiness comes
+/// from poll(2), and a self-pipe lets another thread wake the loop
+/// (signal_completion()).
 ///
 /// Threading contract: every ITcpTransport call except signal_completion(),
 /// lock_completions() and unlock_completions() must come from the polling
@@ -31,36 +22,18 @@
 /// the thread that holds it and deadlock, so a handler may signal but must
 /// not publish a completion (HttpService::respond() takes the lock).
 
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <mutex>
+#include <span>
+
+#include "emb_http/config/sizing.hpp"
+#include "emb_http/tcp/tcp_transport.hpp"
+#include "emb_http/tcp/transport_base.hpp"
+#include "posix_http/detail/posix_slot.hpp"
+
 namespace posix_http {
-
-class PosixTransport;
-
-namespace detail {
-
-/// Per-connection state of PosixTransport.
-struct PosixSlot {
-    /// The connected socket, or -1 when the slot is free.
-    int fd = -1;
-    /// Whether close_client() was called and the close waits to drain.
-    bool close_pending = false;
-    /// Whether shutdown(SHUT_WR) has sent our FIN after the last queued byte.
-    bool write_shutdown = false;
-    /// Whether the peer's FIN arrived while a close was pending.
-    bool peer_closed = false;
-    /// Whether the writer is owed an on_writable() once ring space is free.
-    bool writable_due = false;
-    /// Whether a socket error was found outside poll_once(), with its reason
-    /// in `failure`; the next poll_once() tears the connection down.
-    bool failed = false;
-    /// The disconnect reason reported when `failed` is set.
-    emb_http::DisconnectReason failure = emb_http::DisconnectReason::ABORTED;
-    /// Bytes delivered through on_receive() and not yet returned by consume().
-    std::size_t unconsumed = 0;
-    /// Outbound bytes accepted by send() and not yet written to the socket.
-    emb_http::TxRing<emb_http::TX_RING_CAPACITY> tx{};
-};
-
-}  // namespace detail
 
 /// What one poll_once() call did.
 enum class PollStatus : std::uint8_t {
@@ -103,6 +76,10 @@ enum class PollStatus : std::uint8_t {
 /// Disconnect reasons: the peer's FIN is PEER_CLOSED; ECONNRESET and EPIPE
 /// are PEER_RESET; any other socket error is ABORTED; deadlines report the
 /// reason of their TimeoutKind.
+///
+/// Derivation: the class is not `final`, because clock_ms() is a hook that a
+/// derived class may override, as a test does to own the time. No other member
+/// is meant to be overridden.
 class PosixTransport
     : public emb_http::tcp::TransportBase<detail::PosixSlot,
                                           ::emb_http::MAX_CONNECTIONS> {
@@ -142,18 +119,21 @@ class PosixTransport
     /// EINTR: a signal that interrupts the wait makes the call return
     /// INTERRUPTED at once; it does not retry, so a handler that sets a stop
     /// flag ends the loop promptly. Allocates nothing (emb_http:AR-1).
-    PollStatus poll_once(std::uint32_t timeout_ms);
+    ///
+    /// The result tells a loop when to stop: after NOT_LISTENING and FAILED,
+    /// calling again does not help by itself (AR-20).
+    [[nodiscard]] PollStatus poll_once(std::uint32_t timeout_ms);
 
     /// Close the listener and end every connection.
     void close_server() override;
     /// Flushes the ring, then completes the close as the class comment
     /// describes. A stale id is inert.
     void close_client(ConnectionId client) override;
-    /// Copies up to the ring's free space; the rest is refused, never dropped.
-    /// Returns the bytes taken (emb_http:AR-17).
-    /// The bytes are written to the socket at once if it accepts them,
-    /// otherwise when poll_once() finds it writable. After a send that took
-    /// bytes, on_writable() follows from poll_once() once ring space is free.
+    /// Copies up to the ring's free space, once (emb_http:AR-2); the rest is
+    /// refused, never dropped. Returns the bytes taken (emb_http:AR-17). The
+    /// bytes are written to the socket at once if it accepts them, otherwise
+    /// when poll_once() finds it writable. After a send that took bytes,
+    /// on_writable() follows from poll_once() once ring space is free.
     [[nodiscard]] std::size_t send(ConnectionId client,
                                    std::span<const std::uint8_t> data) override;
     /// The ring's free space; zero for a stale id or a closing connection.
@@ -226,9 +206,9 @@ class PosixTransport
     std::uint16_t bound_port_ = 0;
     /// Whether accept4() last failed for want of a descriptor or memory.
     bool accept_starved_ = false;
-    /// Whether poll_once() is running, which makes a call from a callback
-    /// detectable.
-    bool polling_ = false;
+    /// Whether a call that can run callbacks is in progress, which makes a
+    /// poll_once() from a callback detectable.
+    bool no_polling_ = false;
     std::mutex completion_mutex_;
     /// One shared read buffer: the borrowed span of on_receive() is valid for
     /// that call only, and callbacks never nest.

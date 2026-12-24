@@ -1,7 +1,22 @@
 # Future work
 
-Work deliberately not done, one entry per deferral, in the form `EN-03.7`
-defines.
+Each deferral has one entry in the form `EN-03.7` defines.
+
+## FW-1 — Dropped
+
+No deferral of this repository has this number.
+
+## FW-2 — Dropped
+
+No deferral of this repository has this number.
+
+## FW-3 — Dropped
+
+No deferral of this repository has this number.
+
+## FW-4 — Dropped
+
+No deferral of this repository has this number.
 
 ## FW-5 — The POSIX transport on hosts other than Linux
 

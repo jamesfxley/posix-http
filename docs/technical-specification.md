@@ -15,8 +15,8 @@ owns the requirements this repository conforms to under the IDs they carry
 there. This document cites them as `emb_http:<ID>` (EN-02.8) and does not
 define them again; an unqualified ID is this repository's.
 
-posix-http owns AR-8, AR-15 and AR-16 (§4), its scope and host transport
-statement (§1) and its platform constraints (§2). It states, for each emb-http
+posix-http owns AR-8, AR-15, AR-16, AR-20 and AR-21 (§4), its scope and host
+transport statement (§1) and its platform constraints (§2). It states, for each emb-http
 requirement the transport meets, what the transport does (§4) and what
 establishes it (§12), and which emb-http obligations on adapters it does not
 yet meet (§12). [architecture.md](architecture.md) describes the
@@ -34,11 +34,13 @@ implementation.
 | Protocol | The HTTP/1.1 server subset of emb-http's §9; HTTP/1.0 clients are supported. |
 | Out of scope | Hosts other than Linux (FW-5); firmware and lwIP transports, which another repository holds; TLS/HTTPS; HTTP/2+; client-side HTTP; wall-clock time. |
 
-The public API of this repository is the target `posix_http::tcp`, in
-`namespace posix_http` under the `posix_http/` header prefix, and follows
+The public API of this repository is the target `posix_http::tcp` and the
+umbrella target `posix_http::core`, in `namespace posix_http` under the
+`posix_http/` header prefix, and follows
 [EN-06.1](../infra/standard/engineering/06-release-and-versioning.md).
 `posix_http::strict` is an internal export the package's link closure needs.
-The `posix_http::detail` namespace is not public API. A consumer includes the
+The `posix_http::detail` namespace and the headers under `posix_http/detail/`
+are not public API. A consumer includes the
 core's headers from `emb_http/` and links `emb_http::` targets itself.
 
 ## 2. Platform constraints and assumptions
@@ -46,16 +48,15 @@ core's headers from `emb_http/` and links `emb_http::` targets itself.
 1. **Linux.** The transport creates its sockets and pipe with `accept4()`,
    `pipe2()` and the `SOCK_NONBLOCK` and `SOCK_CLOEXEC` flags. On another host
    the configure states that no transport is built.
-2. **The application owns the thread.** No thread is started. Every callback
-   runs inside `poll_once()`, except that `signal_completion()` and the
-   completion lock may be used from any thread.
+2. **The application owns the thread.** The transport depends on the
+   application calling `poll_once()` in a loop (AR-20).
 3. **The kernel's window.** The receive window the peer sees is the kernel's,
    not a byte-exact one (AR-16).
 4. **Dependencies.** emb-http and, through it, emb-util. No other library.
 
 ## 4. Architecture requirements (AR)
 
-posix-http defines three requirements. Every other AR ID is emb-http's; what
+posix-http defines five requirements. Every other AR ID is emb-http's; what
 the transport does for each it meets is in the table that follows them.
 
 | ID | Requirement |
@@ -63,6 +64,8 @@ the transport does for each it meets is in the table that follows them.
 | **AR-8** | **Nagle disabled** (`TCP_NODELAY`) on every accepted connection. A socket that cannot take the option is refused. |
 | **AR-15** | **The transport sizes each write to what the kernel accepts, and keeps the rest.** `PosixTransport` offers the kernel the ring's unsent bytes, accepts a `send()` larger than the ring in part, retains what the kernel does not take, and raises `on_writable()` after a send without waiting out the poll timeout and never while the ring has no space. No accepted byte is dropped (`emb_http:AR-5`). |
 | **AR-16** | **The transport turns the receive credit the core returns into its socket's reading.** Credit returns only for consumed bytes (`emb_http:AR-6`). `PosixTransport` stops reading a socket while its unconsumed bytes reach `ADVERTISED_RX_WINDOW` and reads again when `consume()` brings them below it, so no more than one window is ever delivered unconsumed and a partial consume reopens only the bytes it returns. The window the peer sees is the kernel's, and the kernel buffer may absorb more than one window before the peer blocks. A reset is still noticed while reading is held off. |
+| **AR-20** | **The application's thread drives the transport, and each poll reports its outcome.** `PosixTransport` starts no thread. Every callback runs on the thread that calls the transport: inside `poll_once()`, or, for `on_disconnect()`, inside a `close_client()` or `close_server()` call that ends the connection at once. Only `signal_completion()`, `lock_completions()` and `unlock_completions()` may be called from another thread. `poll_once()` returns a `PollStatus`: `IDLE` when it found nothing to do, `ACTIVE` when it handled something, `INTERRUPTED` when a signal ended the wait, `NOT_LISTENING` when no listener is open, and `FAILED` when `poll(2)` failed or a callback called it. The result is `[[nodiscard]]`. |
+| **AR-21** | **The installed package is complete.** `find_package(posix_http)` finds the package and emb-http with it, and its headers, targets and version constants serve a consumer without this repository's sources. |
 
 ### What the transport adds to emb-http's requirements
 
@@ -107,18 +110,18 @@ refused, and the disconnect reasons it classifies (`peer_closed`,
 
 Host-side tests are named by their CTest target. The target the rows below cite
 is `posix_http_tcp_tests` (the transport over loopback sockets with a real peer
-socket, in `tests/tcp/`). The two `posix_http_refuses_discarded_*` cases are
+socket, in `tests/`). The three `posix_http_refuses_discarded_*` cases are
 CTest tests that a source does not compile. The `consumer` gate cases are cited
 by name.
 
-The POSIX tests do not cover the `EINTR` return of `poll_once()`, the IPv4-only
-fallback of `PosixTransport::listen()` or its failure when `getsockname()`
-fails, and they cannot observe `TCP_NODELAY` (AR-8). Those are review-only, as
-is the transport's handling of a kernel that refuses `accept4()` for want of
-memory.
+The POSIX tests do not cover the `EINTR` return of `poll_once()`, a failure of
+`poll(2)`, the IPv4-only fallback of `PosixTransport::listen()` or its failure
+when `getsockname()` fails, and they cannot observe `TCP_NODELAY` (AR-8). Those
+are review-only, as is the transport's handling of a kernel that refuses
+`accept4()` for want of memory.
 
 Requirement IDs are cited in the code and tests that implement and exercise
-them; review checks these citations (EN-02.1). The first three rows are this
+them; review checks these citations (EN-02.1). The first five rows are this
 repository's requirements. Every other row is an emb-http requirement at
 `v0.2.0`, cited `emb_http:<ID>` (EN-02.8), and lists only the evidence this
 repository holds; emb-http's own matrix lists the core's tests.
@@ -128,6 +131,8 @@ repository holds; emb-http's own matrix lists the core's tests.
 | AR-8 | `PosixTransport` sets `TCP_NODELAY` in `accept_pending()` (review) | **Review.** The peer cannot observe the option on the accepted socket, so the transport has no test; a socket that cannot take it is refused. |
 | AR-15 | `posix_http_tcp_tests` — `SendAcceptsPartiallyAndResumesOnWritable`, `AcceptedBytesSurviveAPeerThatStopsReading`, `OnWritableFollowsASendWithoutWaitingOutTheTimeout`, `OnWritableIsNotRaisedWhileTheRingIsFull` | Over loopback sockets: a send larger than the ring is accepted in part and resumes on `on_writable`; with the peer reading nothing, every accepted byte still arrives in order once it reads. `PosixTransport` raises `on_writable()` after a send without waiting out the poll timeout, and never while the ring has no space. |
 | AR-16 | `posix_http_tcp_tests` — `ReceiveWindowIsHeldWhileBytesAreUnconsumed`, `PartialConsumeReopensOnlyTheConsumedBytes`, `PeerResetIsSeenWhileTheWindowIsHeld` | Over loopback sockets: unconsumed bytes stop delivery at exactly `ADVERTISED_RX_WINDOW` while the peer's own send blocks; `consume()` resumes delivery and the peer sends again; a partial consume reopens only what it returns; a reset is still noticed while reading is held off. |
+| AR-20 | `posix_http_tcp_tests` — `PollOnceBeforeListenReportsNotListening`, `PollOnceReturnsIdleAtTheTimeoutWithNothingToDo`, `SignalFromAnotherThreadWakesPollOnce`, `PollOnceFromACallbackReturnsFailed`, `PollOnceFromADisconnectInCloseServerReturnsFailed`, `CloseClientOnAResetConnectionReportsBeforeItReturns`, `CloseServerTearsEveryConnectionDownAsServerClosed`; CTest `posix_http_refuses_discarded_poll_once`; review | `poll_once()` returns `NOT_LISTENING` before `listen()` and after `close_server()`, `IDLE` at its timeout, `ACTIVE` when a wake-up ends the wait, and `FAILED` when a callback calls it, inside `poll_once()`, `close_client()` or `close_server()`. Outside a callback, `on_disconnect()` has run for each connection when `close_server()` returns, and for a connection that the peer has reset when `close_client()` returns. A call that discards the result does not compile under `-Werror`. **Review:** the transport starts no thread, `INTERRUPTED`, and a failure of `poll(2)`. |
+| AR-21 | The `consumer` gate, cases `default` and `p8-rp2350` in `house.toml` | A relocated consumer finds the package, compiles its headers under strict warnings, and its version constants equal the version of the package it found. It links `posix_http::core` and `posix_http::tcp`, listens on an ephemeral port, polls once and starts the core's service on `PosixTransport`. |
 | `emb_http:AR-1` | `posix_http_tcp_tests` — `SteadyStateLeavesNoNetHeapGrowth` | `PosixTransport` accepting, receiving, echoing, arming timeouts, signalling and tearing a connection down leaves net heap growth at zero, read through emb-util's net-heap watermark. The watermark cannot see an allocation that is freed again before it is read, and a sanitiser replaces the allocator it reads, so the case skips there. The core's own cases are emb-http's. |
 | `emb_http:AR-2` | Review of the TX path | The transport copies each accepted byte once into its ring and sends from it. Review-only: no runtime copy counter exists. The RX and body-copy paths are emb-http's. |
 | `emb_http:AR-4` | `posix_http_tcp_tests` — `StaleIdsAreInert`, `AReusedSlotStartsClean` | `PosixTransport` ignores every operation on a stale id, including after its slot is reused with a new generation. A slot reused by a later connection starts with an empty ring and no unconsumed bytes. The slot table's own tests are emb-http's. |
@@ -173,8 +178,3 @@ The other emb-http requirements, `emb_http:AR-11`, `emb_http:AR-13`,
 `emb_http:BR-14`, `emb_http:NR-1` to `emb_http:NR-10` and `emb_http:OR-3`,
 belong wholly to the core or to the bench library. This repository adds nothing
 to them.
-
-The installed package is checked by the `consumer` gate cases `default` and
-`p8-rp2350` in `house.toml`: a relocated consumer finds the package, links
-`posix_http::tcp`, listens on an ephemeral port, polls once and starts the
-core's service on `PosixTransport`.

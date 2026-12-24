@@ -20,7 +20,7 @@ emb-http's at v0.2.0 (EN-02.8).
    │ emb_http::tcp::TransportBase         │  ConnectionId · SlotTable ·
    │                                      │  TimeoutScheduler
    ├──────────────────────────────────────┤
-   │ PosixTransport    src/tcp/           │  Linux host: POSIX sockets,
+   │ PosixTransport    src/               │  Linux host: POSIX sockets,
    │                                      │  poll(2) + self-pipe, app thread
    └──────────────────────────────────────┘
 ```
@@ -44,16 +44,19 @@ after its slot is reused with a new generation.
 
 ## POSIX transport
 
-`PosixTransport` (`src/tcp/`) implements `ITcpTransport` over sockets on
+`PosixTransport` (`src/`) implements `ITcpTransport` over sockets on
 a Linux host. It starts no thread. The application calls `poll_once()`, which
 builds a `poll(2)` set on the stack from the wake-up pipe, the listener and the
 live slots, sleeps until the nearest deadline or the caller's timeout, then
-services what is ready under a `CallbackScope` per unit of work. All callbacks
-run there.
+services what is ready under a `CallbackScope` per unit of work. Callbacks run
+there. Called outside a callback, `close_server()` also reports each disconnect
+before it returns, and `close_client()` does so when it ends the connection at
+once; a drain close is reported by a later `poll_once()` (AR-20).
 
 - Slots hold the socket, the TX ring and the unconsumed-byte count. The ring
   keeps bytes the kernel has not yet taken; a successful `send(2)` releases
-  them at once, because the kernel owns them from then.
+  them at once, because the kernel owns them from then. The ring's own bounds
+  are emb-http's.
 - `send()` copies into the ring, writes through at once, and sets a flag so
   that `poll_once()` raises `on_writable()` when ring space is free. A write
   error found inside `send()` marks the slot failed instead of tearing it down,
@@ -130,15 +133,17 @@ exception.
 | Concern | Host-tested (GoogleTest) |
 |---|---|
 | POSIX transport (`PosixTransport`) over loopback sockets with a real peer | `posix_http_tcp_tests` |
-| Discarded results of `listen()` and `send()` | `posix_http_refuses_discarded_listen`, `posix_http_refuses_discarded_send`: each passes when its source does not compile |
+| The version constants against the CMake version | `posix_http_core_tests`, and a `static_assert` in the library |
+| Discarded results of `listen()`, `send()` and `poll_once()` | `posix_http_refuses_discarded_listen`, `posix_http_refuses_discarded_send`, `posix_http_refuses_discarded_poll_once`: each passes when its source does not compile |
 | Documentation examples | `posix_http_doc_examples`, compiled without linking |
 | Installed package | the `consumer` gate, once per profile |
 | Portable core | emb-http's own tests |
 
-No test covers the `EINTR` return of `poll_once()`, the IPv4-only fallback of
-`PosixTransport::listen()` or its failure when `getsockname()` fails, and a
-peer cannot observe `TCP_NODELAY`. Those are review-only, as is the
-transport's handling of a kernel that refuses `accept4()` for want of memory.
+No test covers the `EINTR` return of `poll_once()`, a failure of `poll(2)`, the
+IPv4-only fallback of `PosixTransport::listen()` or its failure when
+`getsockname()` fails, and a peer cannot observe `TCP_NODELAY`. Those are
+review-only, as is the transport's handling of a kernel that refuses
+`accept4()` for want of memory.
 
 ## Scope exclusions
 
@@ -146,10 +151,3 @@ TLS, HTTP/2+, client-side HTTP, WebSockets and wall-clock time are outside
 scope. HTTP/2 changes framing, a client reverses connection ownership, and
 WebSockets outlive a request. This repository holds no firmware transport; the
 lwIP transports for the Raspberry Pi Pico 2 W are in pico-http.
-
-## Transmit-ring credit bounds
-
-The ring increments in-flight credit only on successful writes and releases it
-only through `ack`; `PosixTransport` acknowledges a byte when `send(2)` has
-taken it, so its count covers each release. Saturating credit cannot
-underflow ring counts or advance beyond live storage.

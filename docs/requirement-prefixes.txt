@@ -1,4 +1,5 @@
-# Pinned requirement-prefix vocabulary, checked by review (EN-02.4).
+# Pinned requirement-prefix vocabulary, checked by review (EN-02.4). A citation
+# `emb_http:<ID>` uses emb-http's own set.
 
 
-AR, PR, RR, BR, TR, NR, OR
+AR

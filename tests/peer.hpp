@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-#include <cstdint>
-#include <span>
-
-#include <sys/types.h>
-
 /// \file peer.hpp
 /// A blocking-connect, non-blocking-I/O TCP client for the loopback tests. It
 /// is the far end of the connections PosixTransport accepts, so each test sees
 /// the wire as a real peer does.
+
+#include <cstdint>
+#include <span>
+
+#include <sys/types.h>
 
 namespace posix_http::tcp_test {
 

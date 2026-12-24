@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: MIT
+// HttpService served over PosixTransport and real loopback sockets: the layers
+// meet as they do in an application.
+#include "emb_http/http/http_service.hpp"
+
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -12,18 +16,11 @@
 #include <gtest/gtest.h>
 #include <sys/types.h>
 
-#include "emb_http/http/http_service.hpp"
 #include "emb_http/http/message.hpp"
 #include "emb_util/bytes/as_bytes.hpp"
 #include "peer.hpp"
-#include "posix_http/tcp/posix_transport.hpp"
+#include "posix_http/posix_transport.hpp"
 #include "support.hpp"
-
-/// \file posix_http_test.cpp
-/// HttpService served over PosixTransport and real loopback sockets: the
-/// layers meet as they do in an application. Requirement IDs refer to
-/// docs/technical-specification.md: emb_http:AR-9 deferred completion,
-/// emb_http:TR-5 drain close.
 
 namespace {
 
@@ -34,6 +31,7 @@ using emb_http::HttpService;
 using emb_http::RequestId;
 using posix_http::PosixTransport;
 using posix_http::tcp_test::Peer;
+using posix_http::tcp_test::poll;
 using posix_http::tcp_test::pump_until;
 
 constexpr std::chrono::milliseconds PROMPT{2000};
@@ -109,7 +107,7 @@ TEST_F(PosixHttpTest, ServesAKeepAliveConnectionOverSockets) {
     EXPECT_EQ(service_->active_connections(), 1U);
 }
 
-// emb_http:TR-5: a response with Connection: close drain-closes. The server
+// A response with Connection: close drain-closes (emb_http:TR-5). The server
 // sends FIN after the body, and the peer's close completes it as SERVER_CLOSED.
 TEST_F(PosixHttpTest, ConnectionCloseDrainsThenClosesAsServerClosed) {
     Peer peer(transport_->bound_port());
@@ -133,8 +131,8 @@ TEST_F(PosixHttpTest, ConnectionCloseDrainsThenClosesAsServerClosed) {
     EXPECT_EQ(service_->active_connections(), 0U);
 }
 
-// emb_http:AR-9: respond() from another thread publishes under the completion
-// lock and wakes the polling thread, which sends.
+// respond() from another thread publishes under the completion lock and wakes
+// the polling thread, which sends (emb_http:AR-9).
 TEST_F(PosixHttpTest, ADeferredResponseCompletedFromAnotherThreadIsSent) {
     const Peer peer(transport_->bound_port());
     ASSERT_TRUE(peer.connected());
@@ -154,7 +152,7 @@ TEST_F(PosixHttpTest, ADeferredResponseCompletedFromAnotherThreadIsSent) {
     std::string text;
     while (!std::string_view(text).ends_with("done") &&
            std::chrono::steady_clock::now() - start < PROMPT) {
-        transport_->poll_once(4000);
+        poll(*transport_, 4000);
         std::array<std::uint8_t, 1024> buffer{};
         const ssize_t count = peer.try_recv(buffer);
         for (ssize_t i = 0; i < count; ++i) {

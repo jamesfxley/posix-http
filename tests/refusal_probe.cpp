@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Compile-failure probes. With PROBE undefined the file builds normally.
 // Each PROBE value enables one statement that the build must refuse, because
-// it discards a result that reports a failure (emb_http:AR-17).
+// it discards a result that reports a failure (emb_http:AR-17, AR-20).
 #include <array>
 #include <cstdint>
 
 #include "emb_http/tcp/connection_id.hpp"
-#include "posix_http/tcp/posix_transport.hpp"
+#include "posix_http/posix_transport.hpp"
 
 namespace {
 
@@ -20,9 +20,12 @@ namespace {
     transport.listen(0);
 #elif defined(PROBE) && PROBE == 2
     transport.send(client, data);
+#elif defined(PROBE) && PROBE == 3
+    transport.poll_once(0);
 #else
     static_cast<void>(transport.listen(0));
     static_cast<void>(transport.send(client, data));
+    static_cast<void>(transport.poll_once(0));
 #endif
 }
 

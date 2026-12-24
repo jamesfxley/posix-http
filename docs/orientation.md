@@ -31,12 +31,16 @@ ThreadSanitizer for each profile.
 
 ## Layout
 
-- `src/tcp/` holds `PosixTransport`: the application calls `poll_once()`
-  on its own thread, and the target needs no other library than emb-http. It
-  is built when the system is Linux; on another host the configure says so and
-  builds nothing (FW-5). The package exports it.
-- `tests/tcp/` runs it over loopback sockets with a real peer socket, and tests
-  that a discarded result of `listen()` or `send()` does not compile.
+- `src/` holds the one module, `posix_http::tcp`, with `PosixTransport`: the
+  application calls `poll_once()` on its own thread, and the target needs no
+  other library than emb-http. It is built when the system is Linux; on another
+  host the configure says so and builds nothing (FW-5). The package exports it.
+- `include/posix_http/` holds the public headers. `posix_http.hpp` is the
+  umbrella header, which `posix_http::core` installs; `detail/` is not public
+  API. A single module has no directory of its own (CXX-13.1).
+- `tests/` runs the transport over loopback sockets with a real peer socket,
+  checks the version constants, and tests that a discarded result of `listen()`,
+  `send()` or `poll_once()` does not compile.
 - `tests/docs/` compiles the usage guide's example without linking.
 - `tests/consumer/` is the smoke test the consumer gate builds against the
   installed package, once per profile.
@@ -58,9 +62,9 @@ rules. The [House routes](../infra/agents/AGENTS.md) name the guides.
 ### Repo specifics
 
 - Host targets take `-Werror` through `posix_http_strict`.
-- `docs/technical-specification.md` owns AR-8, AR-15 and AR-16 and the host
-  transport statement. The other requirement IDs are emb-http's at v0.2.0 and
-  are cited `emb_http:<ID>` (EN-02.8).
+- `docs/technical-specification.md` owns AR-8, AR-15, AR-16, AR-20 and AR-21
+  and the host transport statement. The other requirement IDs are emb-http's at
+  v0.2.0 and are cited `emb_http:<ID>` (EN-02.8).
 - The [allocation model](architecture.md#allocation) records that the
   transport allocates nothing after start-up. Protocol tolerances and boundary
   behaviour belong to emb-http.
@@ -68,5 +72,3 @@ rules. The [House routes](../infra/agents/AGENTS.md) name the guides.
   revisions emb-http pins; change them together.
 - The House pin stays at or above the House pins of emb-http and emb-util, on
   the same 0.x release line, which House's context rule requires.
-- Changes land as squash commits, with the title and body taken from the pull
-  request.

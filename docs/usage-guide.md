@@ -6,11 +6,10 @@ guide](https://github.com/jamesfxley/emb-http/blob/v0.2.0/docs/usage-guide.md).
 
 ## Serving from a Linux host
 
-`PosixTransport` (`posix_http/tcp/posix_transport.hpp`, target
-`posix_http::tcp`) serves over non-blocking POSIX sockets. The application owns
-the thread: it calls `poll_once()` in a loop, and every handler and event
-callback runs inside that call. The service owns the transport, so keep a
-reference to it before handing it over.
+`PosixTransport` (`posix_http/posix_http.hpp`, target `posix_http::core`)
+serves over non-blocking POSIX sockets. The application owns the thread: it
+calls `poll_once()` in a loop, and every handler runs inside that call. The
+service owns the transport, so keep a reference to it before handing it over.
 
 <!-- example: posix_serving -->
 ```cpp
@@ -19,7 +18,7 @@ reference to it before handing it over.
 #include <utility>
 
 #include "emb_http/emb_http.hpp"
-#include "posix_http/tcp/posix_transport.hpp"
+#include "posix_http/posix_http.hpp"
 
 std::atomic<bool> stop_requested{false};  // set by another thread or a signal handler
 
@@ -48,8 +47,9 @@ deadline if that is sooner, then accepts connections, reads, writes and fires
 expired deadlines. It returns `PollStatus::IDLE` or `ACTIVE`, `INTERRUPTED`
 when a signal ended the wait (EINTR; it does not retry, so call it again),
 `NOT_LISTENING` before `start()` or after `stop()`, and `FAILED` if `poll(2)`
-fails or a callback called `poll_once()`. `start(0)` takes an ephemeral port,
-which `bound_port()` reports.
+fails or a callback called `poll_once()`. The result is `[[nodiscard]]`: a loop
+that ignores `FAILED` spins without serving (AR-20). `start(0)` takes an
+ephemeral port, which `bound_port()` reports.
 
 Threading: call everything on the polling thread, including from handlers,
 except `signal_completion()` and the completion lock, which any thread may use.
@@ -65,3 +65,21 @@ is not byte-exact (AR-16). A drain close ends when the peer closes, so a peer
 that is slow to close, and not only one that is slow to read, is counted as
 `timeout_drain` (`emb_http:TR-5`). The [specification](technical-specification.md)
 states both.
+
+## Version constants
+
+The advertised version equals the version that the build system holds, and this
+repository's own suite checks that (EN-06.2). A consumer checks the constants
+against the major version, and below 1.0 the minor version, that it was written
+for. An incompatible build then fails at compile time and not at the first
+changed interface:
+
+<!-- example: version_check -->
+```cpp
+static_assert(posix_http::VERSION_MAJOR == 0 && posix_http::VERSION_MINOR == 1,
+              "written against posix_http 0.1");
+```
+
+The literal is the consumer's statement of what it depends on. The version
+macros of the build system are a compile definition on this repository's targets
+and never reach a consumer.

@@ -4,7 +4,7 @@
 #include <utility>
 
 #include "emb_http/emb_http.hpp"
-#include "posix_http/tcp/posix_transport.hpp"
+#include "posix_http/posix_http.hpp"
 
 namespace doc_examples {
 void posix_serving() {

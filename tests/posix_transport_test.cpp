@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: MIT
-#include "posix_http/tcp/posix_transport.hpp"
+// PosixTransport over loopback sockets, with a real peer socket as the far end.
+// Time is the real clock unless a test takes it over, and every wait is a
+// bounded polling loop, so a failure ends the test instead of hanging it.
+//
+// The failure paths are tested through the peer's own behaviour, a reset or a
+// close, so a test fails when the transport reports the wrong reason or misses
+// the event, not when a call returns a particular errno.
+#include "posix_http/posix_transport.hpp"
 
 #include <algorithm>
 #include <array>
@@ -30,21 +37,6 @@
 #include "peer.hpp"
 #include "support.hpp"
 
-/// \file posix_transport_test.cpp
-/// PosixTransport over loopback sockets, with a real peer socket as the far
-/// end. Time is the real clock unless a test takes it over, and every wait is
-/// a bounded polling loop, so a failure ends the test instead of hanging it.
-///
-/// Requirement IDs refer to docs/technical-specification.md: emb_http:AR-1
-/// allocation, emb_http:AR-4 stale ids, emb_http:AR-5 backpressure,
-/// AR-15 write sizing, AR-16 receive window, emb_http:AR-7 time base,
-/// emb_http:AR-9 completion, emb_http:RR-3 refusal, emb_http:TR-1 to
-/// emb_http:TR-6 timeouts.
-///
-/// The failure paths are tested through the peer's own behaviour, a reset or a
-/// close, so a test fails when the transport reports the wrong reason or
-/// misses the event, not when a call returns a particular errno.
-
 namespace {
 
 using emb_http::ADVERTISED_RX_WINDOW;
@@ -59,6 +51,7 @@ using posix_http::PollStatus;
 using posix_http::PosixTransport;
 using posix_http::tcp_test::ClockedTransport;
 using posix_http::tcp_test::Peer;
+using posix_http::tcp_test::poll;
 using posix_http::tcp_test::pump_until;
 
 // A wait that a wake-up or deadline must cut short: the timeout is far longer
@@ -108,6 +101,9 @@ class Recorder final : public ITransportEvents {
 
     void on_disconnect(ConnectionId client, DisconnectReason reason) override {
         disconnects.push_back({client, reason});
+        if (disconnect_hook) {
+            disconnect_hook();
+        }
     }
 
     void on_receive(ConnectionId /*client*/,
@@ -151,6 +147,7 @@ class Recorder final : public ITransportEvents {
     std::thread::id poll_thread;
     std::function<void(ConnectionId, std::size_t)> writable_hook;
     std::function<void()> receive_hook;
+    std::function<void()> disconnect_hook;
 };
 
 class PosixTransportTest : public ::testing::Test {
@@ -229,8 +226,8 @@ TEST_F(PosixTransportTest, ReceiveDeliversThePeersBytesInOrder) {
     EXPECT_EQ(events.received, payload);
 }
 
-// AR-16: the kernel owns the window, and the transport stops reading at
-// one advertised window of unconsumed bytes.
+// The kernel owns the window, and the transport stops reading at one advertised
+// window of unconsumed bytes (AR-16).
 TEST_F(PosixTransportTest, ReceiveWindowIsHeldWhileBytesAreUnconsumed) {
     ConnectionId id;
     const auto peer = accept_peer(id, 0, 4096);
@@ -245,7 +242,7 @@ TEST_F(PosixTransportTest, ReceiveWindowIsHeldWhileBytesAreUnconsumed) {
         } else if (errno == EAGAIN) {
             ++blocked_rounds;
         }
-        transport.poll_once(1);
+        poll(transport, 1);
     }
     // The peer's own send blocked: the window it sees is closed.
     EXPECT_EQ(blocked_rounds, 3);
@@ -273,7 +270,7 @@ TEST_F(PosixTransportTest, PartialConsumeReopensOnlyTheConsumedBytes) {
         return events.received.size() == ADVERTISED_RX_WINDOW;
     }));
     for (int i = 0; i < 20; ++i) {
-        transport.poll_once(1);
+        poll(transport, 1);
     }
     ASSERT_EQ(events.received.size(), ADVERTISED_RX_WINDOW);
 
@@ -282,7 +279,7 @@ TEST_F(PosixTransportTest, PartialConsumeReopensOnlyTheConsumedBytes) {
         return events.received.size() == ADVERTISED_RX_WINDOW + 100;
     }));
     for (int i = 0; i < 20; ++i) {
-        transport.poll_once(1);
+        poll(transport, 1);
     }
     EXPECT_EQ(events.received.size(), ADVERTISED_RX_WINDOW + 100);
 }
@@ -308,8 +305,8 @@ TEST_F(PosixTransportTest, SendCreditIsTheRingsFreeSpace) {
     EXPECT_EQ(transport.send_credit(id), TX_RING_CAPACITY);
 }
 
-// AR-15: a send larger than the ring is accepted in part, and the
-// writer resumes on on_writable().
+// A send larger than the ring is accepted in part, and the writer resumes on
+// on_writable() (AR-15).
 TEST_F(PosixTransportTest, SendAcceptsPartiallyAndResumesOnWritable) {
     ConnectionId id;
     const auto peer = accept_peer(id);
@@ -344,7 +341,7 @@ std::size_t fill_until_blocked(PosixTransport& transport, ConnectionId id) {
         const std::vector<std::uint8_t> chunk = stream_bytes(accepted, 2048);
         const std::size_t taken = transport.send(id, chunk);
         accepted += taken;
-        transport.poll_once(0);
+        poll(transport, 0);
         if (taken == 0 && transport.send_credit(id) == 0) {
             break;
         }
@@ -352,8 +349,8 @@ std::size_t fill_until_blocked(PosixTransport& transport, ConnectionId id) {
     return accepted;
 }
 
-// AR-15: bytes the transport accepted are never dropped, even when the
-// peer stops reading and the ring fills.
+// Bytes the transport accepted are never dropped, even when the peer stops
+// reading and the ring fills (AR-15).
 TEST_F(PosixTransportTest, AcceptedBytesSurviveAPeerThatStopsReading) {
     ConnectionId id;
     const auto peer = accept_peer(id, 4096);
@@ -373,7 +370,7 @@ TEST_F(PosixTransportTest, AcceptedBytesSurviveAPeerThatStopsReading) {
 
 // --- Closing ----------------------------------------------------------------
 
-// emb_http:TR-5: close_client() delivers every queued byte, then closes.
+// close_client() delivers every queued byte, then closes (emb_http:TR-5).
 TEST_F(PosixTransportTest, CloseClientDeliversQueuedBytesThenCloses) {
     transport.use_fake_clock(0);  // the linger must not run out meanwhile
     ConnectionId id;
@@ -413,7 +410,7 @@ TEST_F(PosixTransportTest, CloseClientWithAnEmptyRingSendsFinAtOnce) {
     EXPECT_TRUE(transport.is_open(id));
 }
 
-// emb_http:TR-5: a peer that never closes is cut off when the linger expires.
+// A peer that never closes is cut off when the linger expires (emb_http:TR-5).
 TEST_F(PosixTransportTest, DrainLingerExpiryTearsDownWithTimeoutDrain) {
     transport.use_fake_clock(5000);
     ConnectionId id;
@@ -421,24 +418,24 @@ TEST_F(PosixTransportTest, DrainLingerExpiryTearsDownWithTimeoutDrain) {
     transport.close_client(id);
 
     transport.advance(DRAIN_LINGER_MS - 1);
-    transport.poll_once(0);
+    poll(transport, 0);
     EXPECT_TRUE(transport.is_open(id));
 
     transport.advance(1);
-    transport.poll_once(0);
+    poll(transport, 0);
     EXPECT_FALSE(transport.is_open(id));
     ASSERT_EQ(events.disconnects.size(), 1U);
     EXPECT_EQ(last_reason(), DisconnectReason::TIMEOUT_DRAIN);
 }
 
-// emb_http:TR-5: the transport arms the linger itself, so a caller cannot.
+// The transport arms the linger itself, so a caller cannot (emb_http:TR-5).
 TEST_F(PosixTransportTest, ArmTimeoutIgnoresDrain) {
     transport.use_fake_clock(0);
     ConnectionId id;
     const auto peer = accept_peer(id);
     transport.arm_timeout(id, TimeoutKind::DRAIN, 10);
     transport.advance(1000);
-    transport.poll_once(0);
+    poll(transport, 0);
     EXPECT_TRUE(transport.is_open(id));
 }
 
@@ -461,7 +458,7 @@ TEST_F(PosixTransportTest, PeerResetReportsPeerReset) {
     EXPECT_EQ(last_reason(), DisconnectReason::PEER_RESET);
 }
 
-// AR-16 holds reading off, but a reset must still be noticed.
+// A reset is noticed even while reading is held off (AR-16).
 TEST_F(PosixTransportTest, PeerResetIsSeenWhileTheWindowIsHeld) {
     ConnectionId id;
     const auto peer = accept_peer(id);
@@ -503,8 +500,8 @@ TEST_F(PosixTransportTest, CloseServerTearsEveryConnectionDownAsServerClosed) {
 
 // --- Capacity and stale ids -------------------------------------------------
 
-// emb_http:RR-3, emb_http:OR-1: the connection past the cap is refused with
-// RST, and the others are unaffected.
+// The connection past the cap is refused with RST, and the others are
+// unaffected (emb_http:RR-3, emb_http:OR-1).
 TEST_F(PosixTransportTest, ASlotShortageRefusesTheExtraConnection) {
     std::vector<std::unique_ptr<Peer>> peers;
     std::vector<ConnectionId> ids;
@@ -533,7 +530,7 @@ TEST_F(PosixTransportTest, ASlotShortageRefusesTheExtraConnection) {
     EXPECT_EQ(transport.send(ids.front(), hello), 1U);
 }
 
-// emb_http:AR-4: a stale id does nothing, including after its slot is reused.
+// A stale id does nothing, including after its slot is reused (emb_http:AR-4).
 TEST_F(PosixTransportTest, StaleIdsAreInert) {
     ConnectionId stale;
     {
@@ -555,15 +552,15 @@ TEST_F(PosixTransportTest, StaleIdsAreInert) {
     transport.arm_timeout(stale, TimeoutKind::IDLE, 0);
     transport.clear_timeout(stale);
     transport.close_client(stale);
-    transport.poll_once(0);
+    poll(transport, 0);
     EXPECT_TRUE(transport.is_open(fresh));
     EXPECT_EQ(events.disconnects.size(), 1U);
 }
 
 // --- Timeouts ---------------------------------------------------------------
 
-// emb_http:TR-1 to emb_http:TR-4, emb_http:TR-6: each deadline kind tears down
-// with its own reason, not before its time.
+// Each deadline kind tears down with its own reason, not before its time
+// (emb_http:TR-1 to emb_http:TR-4, emb_http:TR-6).
 TEST_F(PosixTransportTest, EachTimeoutKindTearsDownWithItsReason) {
     struct Case {
         TimeoutKind kind;
@@ -587,10 +584,10 @@ TEST_F(PosixTransportTest, EachTimeoutKindTearsDownWithItsReason) {
         const std::size_t before = events.disconnects.size();
         transport.arm_timeout(id, test_case.kind, 100);
         transport.advance(99);
-        transport.poll_once(0);
+        poll(transport, 0);
         EXPECT_TRUE(transport.is_open(id)) << "fired early";
         transport.advance(1);
-        transport.poll_once(0);
+        poll(transport, 0);
         EXPECT_FALSE(transport.is_open(id));
         ASSERT_EQ(events.disconnects.size(), before + 1);
         EXPECT_EQ(last_reason(), test_case.reason);
@@ -604,27 +601,27 @@ TEST_F(PosixTransportTest, ArmTimeoutReplacesTheDeadlineAndClearDisarmsIt) {
     transport.arm_timeout(id, TimeoutKind::IDLE, 100);
     transport.arm_timeout(id, TimeoutKind::HEADER, 500);
     transport.advance(300);
-    transport.poll_once(0);
+    poll(transport, 0);
     EXPECT_TRUE(transport.is_open(id)) << "the second arm replaced the first";
 
     transport.clear_timeout(id);
     transport.advance(10000);
-    transport.poll_once(0);
+    poll(transport, 0);
     EXPECT_TRUE(transport.is_open(id));
 }
 
-// emb_http:AR-7: the 32-bit millisecond clock wraps without firing early or
-// late.
+// The 32-bit millisecond clock wraps without firing early or late
+// (emb_http:AR-7).
 TEST_F(PosixTransportTest, DeadlinesHoldAcrossTheClockWrap) {
     transport.use_fake_clock(UINT32_MAX - 15U);
     ConnectionId id;
     const auto peer = accept_peer(id);
     transport.arm_timeout(id, TimeoutKind::IDLE, 100);
     transport.advance(99);
-    transport.poll_once(0);
+    poll(transport, 0);
     EXPECT_TRUE(transport.is_open(id));
     transport.advance(1);
-    transport.poll_once(0);
+    poll(transport, 0);
     EXPECT_FALSE(transport.is_open(id));
     EXPECT_EQ(last_reason(), DisconnectReason::TIMEOUT_IDLE);
 }
@@ -657,8 +654,8 @@ TEST_F(PosixTransportTest, PollOnceReturnsIdleAtTheTimeoutWithNothingToDo) {
 
 // --- Completion and wake-up -------------------------------------------------
 
-// emb_http:AR-9: signal_completion() from another thread wakes poll_once(), and
-// on_poll() runs on the polling thread.
+// signal_completion() from another thread wakes poll_once(), and on_poll() runs
+// on the polling thread (emb_http:AR-9).
 TEST_F(PosixTransportTest, SignalFromAnotherThreadWakesPollOnce) {
     const auto start = std::chrono::steady_clock::now();
     std::thread signaller([&] { transport.signal_completion(); });
@@ -671,8 +668,8 @@ TEST_F(PosixTransportTest, SignalFromAnotherThreadWakesPollOnce) {
     EXPECT_EQ(events.poll_thread, std::this_thread::get_id());
 }
 
-// emb_http:AR-9: a flood of signals neither blocks the caller nor needs more
-// than one on_poll().
+// A flood of signals neither blocks the caller nor needs more than one
+// on_poll() (emb_http:AR-9).
 TEST_F(PosixTransportTest, SignalCompletionNeverBlocksAndCoalesces) {
     constexpr int SIGNALS = 200000;  // far beyond a pipe's capacity
     for (int i = 0; i < SIGNALS; ++i) {
@@ -684,7 +681,7 @@ TEST_F(PosixTransportTest, SignalCompletionNeverBlocksAndCoalesces) {
     EXPECT_EQ(events.polls, 1U);
 }
 
-// emb_http:AR-9: the completion lock excludes other threads.
+// The completion lock excludes other threads (emb_http:AR-9).
 TEST_F(PosixTransportTest, CompletionLockExcludesOtherThreads) {
     constexpr int ROUNDS = 20000;
     int counter = 0;  // guarded by the completion lock
@@ -756,9 +753,9 @@ bool send_until_failed(PosixTransport& transport, ConnectionId id) {
     return transport.send_credit(id) == 0;
 }
 
-// emb_http:OR-1: the peer's reset reaches send() as ECONNRESET. The failure
-// waits for poll_once() to report it as PEER_RESET: send() must not run a
-// callback.
+// The peer's reset reaches send() as ECONNRESET. The failure waits for
+// poll_once() to report it as PEER_RESET: send() must not run a callback
+// (emb_http:OR-1).
 TEST_F(PosixTransportTest, SendToAResetPeerFailsTheConnectionAsPeerReset) {
     ConnectionId id;
     const auto peer = accept_peer(id);
@@ -768,7 +765,7 @@ TEST_F(PosixTransportTest, SendToAResetPeerFailsTheConnectionAsPeerReset) {
     EXPECT_EQ(transport.send(id, stream_bytes(0, 4)), 0U);
 
     const auto start = std::chrono::steady_clock::now();
-    transport.poll_once(POLL_TIMEOUT_MS);
+    poll(transport, POLL_TIMEOUT_MS);
     EXPECT_LT(std::chrono::steady_clock::now() - start, PROMPT)
         << "a recorded failure must not wait out the poll timeout";
     ASSERT_EQ(events.disconnects.size(), 1U);
@@ -812,9 +809,9 @@ ScenarioResult closed_peer_scenario() {
     return SCENARIO_OK;
 }
 
-// emb_http:OR-1: EPIPE is PEER_RESET like ECONNRESET, and send() raises no
-// SIGPIPE (MSG_NOSIGNAL). The child reports its result through a pipe, so a
-// child that died to a signal is the pipe closing with nothing written.
+// EPIPE is PEER_RESET like ECONNRESET, and send() raises no SIGPIPE
+// (MSG_NOSIGNAL) (emb_http:OR-1). The child reports its result through a pipe,
+// so a child that died to a signal is the pipe closing with nothing written.
 TEST(PosixTransportSignalTest, SendToAClosedPeerIsPeerResetAndRaisesNoSigpipe) {
     std::array<int, 2> ends{-1, -1};
     ASSERT_EQ(::pipe(ends.data()), 0);
@@ -837,8 +834,8 @@ TEST(PosixTransportSignalTest, SendToAClosedPeerIsPeerResetAndRaisesNoSigpipe) {
     EXPECT_EQ(result, static_cast<std::uint8_t>(SCENARIO_OK));
 }
 
-// emb_http:OR-1: the flush that poll_once() makes when a socket is writable
-// meets the reset: the queued bytes are lost and the reason is PEER_RESET.
+// The flush that poll_once() makes when a socket is writable meets the reset:
+// the queued bytes are lost and the reason is PEER_RESET (emb_http:OR-1).
 TEST_F(PosixTransportTest, AResetWhileBytesAreQueuedReportsPeerReset) {
     ConnectionId id;
     const auto peer = accept_peer(id, 4096);
@@ -849,8 +846,8 @@ TEST_F(PosixTransportTest, AResetWhileBytesAreQueuedReportsPeerReset) {
     EXPECT_EQ(last_reason(), DisconnectReason::PEER_RESET);
 }
 
-// AR-15: a send that the ring accepts raises on_writable() at once,
-// without waiting for the socket to become writable or for the poll timeout.
+// A send that the ring accepts raises on_writable() at once, without waiting
+// for the socket to become writable or for the poll timeout (AR-15).
 TEST_F(PosixTransportTest, OnWritableFollowsASendWithoutWaitingOutTheTimeout) {
     ConnectionId id;
     const auto peer = accept_peer(id);
@@ -863,21 +860,21 @@ TEST_F(PosixTransportTest, OnWritableFollowsASendWithoutWaitingOutTheTimeout) {
     EXPECT_EQ(events.writable_calls, 1U);
 }
 
-// AR-15: on_writable() offers space, so it is not raised while the ring
-// is full.
+// on_writable() offers space, so it is not raised while the ring is full
+// (AR-15).
 TEST_F(PosixTransportTest, OnWritableIsNotRaisedWhileTheRingIsFull) {
     ConnectionId id;
     const auto peer = accept_peer(id, 4096);
     ASSERT_GT(fill_until_blocked(transport, id), TX_RING_CAPACITY);
     for (int i = 0; i < 20; ++i) {
-        transport.poll_once(1);
+        poll(transport, 1);
     }
     EXPECT_EQ(events.empty_writable_calls, 0U);
 }
 
-// emb_http:TR-5: the transport reads and discards what the peer sends after
-// close_client(), so a peer that keeps writing is not stalled and the sink
-// hears nothing more from the connection.
+// The transport reads and discards what the peer sends after close_client(), so
+// a peer that keeps writing is not stalled and the sink hears nothing more from
+// the connection (emb_http:TR-5).
 TEST_F(PosixTransportTest, BytesSentDuringADrainAreReadAndDiscarded) {
     transport.use_fake_clock(0);
     ConnectionId id;
@@ -902,9 +899,9 @@ TEST_F(PosixTransportTest, BytesSentDuringADrainAreReadAndDiscarded) {
     EXPECT_TRUE(events.received.empty());
 }
 
-// emb_http:TR-5: a linger that expires with bytes still queued ends in a reset,
-// so the peer finds the connection broken instead of cleanly closed. The ring
-// is full, so no FIN went out first and the peer is still established.
+// A linger that expires with bytes still queued ends in a reset, so the peer
+// finds the connection broken instead of cleanly closed (emb_http:TR-5). The
+// ring is full, so no FIN went out first and the peer is still established.
 TEST_F(PosixTransportTest, DrainTimeoutResetsThePeer) {
     transport.use_fake_clock(0);
     ConnectionId id;
@@ -912,7 +909,7 @@ TEST_F(PosixTransportTest, DrainTimeoutResetsThePeer) {
     ASSERT_GT(fill_until_blocked(transport, id), TX_RING_CAPACITY);
     transport.close_client(id);
     transport.advance(DRAIN_LINGER_MS);
-    transport.poll_once(0);
+    poll(transport, 0);
     ASSERT_EQ(events.disconnects.size(), 1U);
     EXPECT_EQ(last_reason(), DisconnectReason::TIMEOUT_DRAIN);
 
@@ -928,9 +925,9 @@ TEST_F(PosixTransportTest, DrainTimeoutResetsThePeer) {
     EXPECT_EQ(error, ECONNRESET);
 }
 
-// emb_http:TR-5: a peer that never closes is reset when the linger expires,
-// even with nothing queued. close_client() sends the FIN at once, so the peer
-// reads the end of the stream first and stays silent. Its recv() reports that
+// A peer that never closes is reset when the linger expires, even with nothing
+// queued. close_client() sends the FIN at once, so the peer reads the end of
+// the stream first and stays silent (emb_http:TR-5). Its recv() reports that
 // end for good, so the reset shows only as the socket error the peer fetches
 // next: the peer's socket was in CLOSE_WAIT, so Linux reports EPIPE. An orderly
 // close leaves no error.
@@ -946,7 +943,7 @@ TEST_F(PosixTransportTest, DrainTimeoutWithAnEmptyRingResetsThePeer) {
     ASSERT_EQ(peer->take_error(), 0);
 
     transport.advance(DRAIN_LINGER_MS);
-    transport.poll_once(0);
+    poll(transport, 0);
     ASSERT_EQ(events.disconnects.size(), 1U);
     EXPECT_EQ(last_reason(), DisconnectReason::TIMEOUT_DRAIN);
 
@@ -958,9 +955,9 @@ TEST_F(PosixTransportTest, DrainTimeoutWithAnEmptyRingResetsThePeer) {
     EXPECT_TRUE(error == EPIPE || error == ECONNRESET) << error;
 }
 
-// emb_http:AR-4: a slot that a connection left with unconsumed bytes and a full
-// ring serves the next connection from a clean state: all the ring's space and
-// a whole receive window.
+// A slot that a connection left with unconsumed bytes and a full ring serves
+// the next connection from a clean state: all the ring's space and a whole
+// receive window (emb_http:AR-4).
 TEST_F(PosixTransportTest, AReusedSlotStartsClean) {
     ConnectionId first;
     {
@@ -1007,8 +1004,8 @@ TEST_F(PosixTransportTest, ListenAgainOnTheSamePortAfterAServerClose) {
     EXPECT_EQ(transport.bound_port(), port);
 }
 
-// emb_http:AR-7: a wake-up and an expired deadline in one call are both handled
-// by it.
+// A wake-up and an expired deadline in one call are both handled by it
+// (emb_http:AR-7).
 TEST_F(PosixTransportTest, ExpiredDeadlinesFireInTheCallThatAWakeUpEnds) {
     transport.use_fake_clock(0);
     ConnectionId id;
@@ -1023,11 +1020,13 @@ TEST_F(PosixTransportTest, ExpiredDeadlinesFireInTheCallThatAWakeUpEnds) {
 }
 
 // A callback that calls poll_once() gets FAILED and changes nothing: the
-// outer call goes on, and the next call from outside works.
+// outer call goes on, and the next call from outside works (AR-20).
 TEST_F(PosixTransportTest, PollOnceFromACallbackReturnsFailed) {
     PollStatus inner = PollStatus::IDLE;
     bool called = false;
     events.receive_hook = [&] {
+        // A close inside the callback does not lift the refusal.
+        transport.close_client(ConnectionId{});
         inner = transport.poll_once(0);
         called = true;
     };
@@ -1038,6 +1037,41 @@ TEST_F(PosixTransportTest, PollOnceFromACallbackReturnsFailed) {
     ASSERT_TRUE(pump_until(transport, [&] { return called; }));
     EXPECT_EQ(inner, PollStatus::FAILED);
     EXPECT_EQ(events.received, request);
+    EXPECT_NE(transport.poll_once(0), PollStatus::FAILED);
+}
+
+// close_server() runs disconnect callbacks outside poll_once(), while the
+// listener is still open. A poll from one is refused too, so it cannot accept a
+// connection that nothing would serve (AR-20).
+TEST_F(PosixTransportTest, PollOnceFromADisconnectInCloseServerReturnsFailed) {
+    ConnectionId id;
+    const auto peer = accept_peer(id);
+    const Peer queued(transport.bound_port());
+    ASSERT_TRUE(queued.connected());
+    PollStatus inner = PollStatus::IDLE;
+    events.disconnect_hook = [&] { inner = transport.poll_once(0); };
+    transport.close_server();
+    EXPECT_EQ(inner, PollStatus::FAILED);
+    EXPECT_EQ(events.connects.size(), 1U) << "the queued peer was accepted";
+
+    ASSERT_TRUE(transport.listen(0));
+    EXPECT_EQ(transport.poll_once(0), PollStatus::IDLE);
+}
+
+// close_client() ends a connection that the peer has reset at once, and reports
+// it before it returns. A poll from that callback is refused, and polling works
+// again afterwards (AR-20).
+TEST_F(PosixTransportTest,
+       CloseClientOnAResetConnectionReportsBeforeItReturns) {
+    ConnectionId id;
+    const auto peer = accept_peer(id);
+    peer->reset();
+    PollStatus inner = PollStatus::IDLE;
+    events.disconnect_hook = [&] { inner = transport.poll_once(0); };
+    transport.close_client(id);
+    EXPECT_EQ(events.disconnects.size(), 1U);
+    EXPECT_FALSE(transport.is_open(id));
+    EXPECT_EQ(inner, PollStatus::FAILED);
     EXPECT_NE(transport.poll_once(0), PollStatus::FAILED);
 }
 
@@ -1109,12 +1143,12 @@ TEST_F(PosixTransportTest, PollOnceWaitsOutADescriptorShortageThenAccepts) {
     // A sanitiser runtime opens descriptors of its own the first time it
     // checks a call site, which the limit below would refuse. Every call or
     // member access on a polymorphic object under the limit goes through
-    // `poll` or `accepted`, which run once before it.
-    const auto poll = [&](std::uint32_t timeout_ms) {
+    // `checked_poll` or `accepted`, which run once before it.
+    const auto checked_poll = [&](std::uint32_t timeout_ms) {
         return transport.poll_once(timeout_ms);
     };
     const auto accepted = [&] { return events.connects.size(); };
-    poll(0);
+    ASSERT_EQ(checked_poll(0), PollStatus::IDLE);
     ASSERT_EQ(accepted(), 0U);
     const Peer peer(transport.bound_port());  // queued, not yet accepted
     ASSERT_TRUE(peer.connected());
@@ -1127,12 +1161,12 @@ TEST_F(PosixTransportTest, PollOnceWaitsOutADescriptorShortageThenAccepts) {
     ASSERT_TRUE(limit.lowered());
     probe.release();
 
-    poll(0);  // finds the shortage
+    EXPECT_EQ(checked_poll(0), PollStatus::ACTIVE);  // finds the shortage
     EXPECT_EQ(accepted(), 0U);
 
     constexpr std::uint32_t WAIT_MS = 300;
     const auto start = std::chrono::steady_clock::now();
-    EXPECT_EQ(poll(WAIT_MS), PollStatus::IDLE);
+    EXPECT_EQ(checked_poll(WAIT_MS), PollStatus::IDLE);
     EXPECT_GE(std::chrono::steady_clock::now() - start,
               std::chrono::milliseconds(WAIT_MS - 50))
         << "poll_once() returned early on the queued connection";
@@ -1178,11 +1212,11 @@ class CountingSink final : public ITransportEvents {
     std::size_t polls = 0;
 };
 
-// emb_http:AR-1: once listening, accepting, receiving, sending, arming
-// timeouts, signalling and tearing down leave no net heap growth. The check is
-// the specification's own, a net-heap watermark: an allocation that is freed
-// before the end of the test is invisible to it. A sanitiser replaces the
-// allocator the watermark reads, so the test skips there.
+// Once listening, accepting, receiving, sending, arming timeouts, signalling
+// and tearing down leave no net heap growth (emb_http:AR-1). The check is the
+// specification's own, a net-heap watermark: an allocation that is freed before
+// the end of the test is invisible to it. A sanitiser replaces the allocator
+// the watermark reads, so the test skips there.
 TEST(PosixTransportAllocationTest, SteadyStateLeavesNoNetHeapGrowth) {
     if (!emb_util::HeapWatermark::measuring()) {
         GTEST_SKIP() << "the allocator is not readable in this build";
@@ -1202,13 +1236,13 @@ TEST(PosixTransportAllocationTest, SteadyStateLeavesNoNetHeapGrowth) {
     heap.arm();
 
     for (int i = 0; i < ROUNDS && sink.connects == 0; ++i) {
-        transport.poll_once(5);
+        poll(transport, 5);
     }
     ASSERT_EQ(sink.connects, 1U);
     ASSERT_EQ(peer.try_send(out), static_cast<ssize_t>(out.size()));
     std::size_t echoed_back = 0;
     for (int i = 0; i < ROUNDS && echoed_back < out.size(); ++i) {
-        transport.poll_once(5);
+        poll(transport, 5);
         const ssize_t count = peer.try_recv(in);
         echoed_back += count > 0 ? static_cast<std::size_t>(count) : 0U;
     }
@@ -1218,14 +1252,14 @@ TEST(PosixTransportAllocationTest, SteadyStateLeavesNoNetHeapGrowth) {
     transport.clear_timeout(sink.id);
     EXPECT_EQ(transport.send_credit(sink.id), TX_RING_CAPACITY);
     transport.signal_completion();
-    transport.poll_once(0);
+    poll(transport, 0);
     EXPECT_EQ(sink.polls, 1U);
     // Growth while the connection is live, then after its teardown.
     EXPECT_EQ(heap.growth_bytes(), 0U);
 
     transport.close_client(sink.id);
     for (int i = 0; i < ROUNDS && sink.disconnects == 0; ++i) {
-        transport.poll_once(5);
+        poll(transport, 5);
         if (peer.try_recv(in) == 0) {
             peer.close();  // the FIN arrived: the peer's close ends the drain
         }
