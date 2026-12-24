@@ -68,7 +68,7 @@ posix-http.
 
 ### What is absent
 
-An `emb_http::bench::Platform` for `PosixTransport`, an example server that
+An `emb_http::bench::IPlatform` for `PosixTransport`, an example server that
 registers emb-http's bench routes on it, and the target value of each
 network-measured figure that emb-http asks an adapter's specification to state
 (`emb_http:PR-1` and `emb_http:PR-3` to `emb_http:PR-7`). Without them the
@@ -88,7 +88,7 @@ a bench run whose conditions a run record can state, and none of these exists.
 
 ### What would have to be true to build it
 
-`Platform` is implemented for `PosixTransport`, including the lock-hold
+`IPlatform` is implemented for `PosixTransport`, including the lock-hold
 sampling that `emb_http:AR-3` asks for, the example server is built and tested,
 the specification states the targets, and a bench run on the host is recorded
 with its conditions. FW-6 follows from it: the same server, cross-built for

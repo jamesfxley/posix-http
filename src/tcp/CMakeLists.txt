@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 # Transport over non-blocking POSIX sockets, driven by the application through
 # poll_once(). It needs no library beyond emb-http, so the package exports it.
 add_library(posix_http_tcp STATIC

@@ -123,9 +123,9 @@ class PosixTransport
     /// Bind the wildcard address on `port` and start listening; port 0 takes
     /// an ephemeral port that bound_port() then reports. Returns false when
     /// already listening, when the wake-up pipe is missing or when the socket
-    /// cannot be bound. Allocates only here, never in steady state
-    /// (emb_http:AR-1).
-    bool listen(std::uint16_t port) override;
+    /// cannot be bound (emb_http:AR-17). Allocates only here, never in steady
+    /// state (emb_http:AR-1).
+    [[nodiscard]] bool listen(std::uint16_t port) override;
 
     /// The port the listener is bound to, or 0 when not listening.
     [[nodiscard]] std::uint16_t bound_port() const noexcept {
@@ -150,11 +150,12 @@ class PosixTransport
     /// describes. A stale id is inert.
     void close_client(ConnectionId client) override;
     /// Copies up to the ring's free space; the rest is refused, never dropped.
+    /// Returns the bytes taken (emb_http:AR-17).
     /// The bytes are written to the socket at once if it accepts them,
     /// otherwise when poll_once() finds it writable. After a send that took
     /// bytes, on_writable() follows from poll_once() once ring space is free.
-    std::size_t send(ConnectionId client,
-                     std::span<const std::uint8_t> data) override;
+    [[nodiscard]] std::size_t send(ConnectionId client,
+                                   std::span<const std::uint8_t> data) override;
     /// The ring's free space; zero for a stale id or a closing connection.
     [[nodiscard]] std::size_t send_credit(ConnectionId client) const override;
     /// Return `bytes` of receive credit; see the class comment (AR-16).

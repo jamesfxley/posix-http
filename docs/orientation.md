@@ -11,7 +11,8 @@ policy.
 
 ## Commands
 
-`python3 dev.py check --ci` runs offline gates; `--list` names them.
+`python3 dev.py check` runs every offline gate that applies; `--list` names them
+and `--all` adds the online ones.
 `python3 dev.py build` configures, clean-builds and tests enabled trees.
 `python3 dev.py build --tree host` selects the host tree.
 `python3 dev.py gate consumer` builds relocated installed consumers.
@@ -23,7 +24,10 @@ sizing profile, which this repository does not declare itself; both named
 profiles have host tests. `HOUSE_MATRIX_SANITIZE=address` or `thread` enables
 the sanitiser tree. ThreadSanitizer needs the repository's seccomp profile,
 `.devcontainer/seccomp.json`, a plain copy of emb-http's file of the same
-name at `v0.1.1`, which the devcontainer applies.
+name at `v0.2.0`, which the devcontainer applies.
+
+CI runs a Debug `build` job with AddressSanitizer and a Release one with
+ThreadSanitizer for each profile.
 
 ## Layout
 
@@ -31,7 +35,8 @@ name at `v0.1.1`, which the devcontainer applies.
   on its own thread, and the target needs no other library than emb-http. It
   is built when the system is Linux; on another host the configure says so and
   builds nothing (FW-5). The package exports it.
-- `tests/tcp/` runs it over loopback sockets with a real peer socket.
+- `tests/tcp/` runs it over loopback sockets with a real peer socket, and tests
+  that a discarded result of `listen()` or `send()` does not compile.
 - `tests/docs/` compiles the usage guide's example without linking.
 - `tests/consumer/` is the smoke test the consumer gate builds against the
   installed package, once per profile.
@@ -54,7 +59,7 @@ rules. The [House routes](../infra/agents/AGENTS.md) name the guides.
 
 - Host targets take `-Werror` through `posix_http_strict`.
 - `docs/technical-specification.md` owns AR-8, AR-15 and AR-16 and the host
-  transport statement. The other requirement IDs are emb-http's at v0.1.1 and
+  transport statement. The other requirement IDs are emb-http's at v0.2.0 and
   are cited `emb_http:<ID>` (EN-02.8).
 - The [allocation model](architecture.md#allocation) records that the
   transport allocates nothing after start-up. Protocol tolerances and boundary

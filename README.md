@@ -48,7 +48,7 @@ threading rules and how the receive window and the drain close behave.
 
 Routes, body modes, keep-alive, timeouts, limits, statistics and the host
 test double are emb-http's; its [usage
-guide](https://github.com/jamesfxley/emb-http/blob/v0.1.1/docs/usage-guide.md)
+guide](https://github.com/jamesfxley/emb-http/blob/v0.2.0/docs/usage-guide.md)
 covers them.
 
 ## Layout
@@ -72,7 +72,7 @@ are explicit; sibling checkouts are not discovered.
 The profile is emb-http's, selected whole-build at configure time with
 `EMB_HTTP_PROFILE` (`default` or `p8-rp2350`); posix-http declares none of its
 own. emb-http's [custom-profile
-guide](https://github.com/jamesfxley/emb-http/blob/v0.1.1/docs/usage-guide.md#a-custom-profile)
+guide](https://github.com/jamesfxley/emb-http/blob/v0.2.0/docs/usage-guide.md#a-custom-profile)
 covers replacement profiles.
 
 ## Building and tests
@@ -82,7 +82,7 @@ Initialise the pinned dependencies with `git submodule update --init
 `CMakeLists.txt` declares product revisions.
 
 ```sh
-python3 dev.py check --ci
+python3 dev.py check
 python3 dev.py build --tree host
 python3 dev.py gate consumer
 ```

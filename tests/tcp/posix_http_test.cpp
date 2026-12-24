@@ -1,7 +1,4 @@
 // SPDX-License-Identifier: MIT
-#include <gtest/gtest.h>
-#include <sys/types.h>
-
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -11,6 +8,9 @@
 #include <string_view>
 #include <thread>
 #include <utility>
+
+#include <gtest/gtest.h>
+#include <sys/types.h>
 
 #include "emb_http/http/http_service.hpp"
 #include "emb_http/http/message.hpp"
@@ -28,8 +28,8 @@
 namespace {
 
 using emb_http::Disposition;
-using emb_http::HTTPRequestView;
-using emb_http::HTTPResponse;
+using emb_http::HttpRequestView;
+using emb_http::HttpResponse;
 using emb_http::HttpService;
 using emb_http::RequestId;
 using posix_http::PosixTransport;
@@ -46,8 +46,9 @@ constexpr std::string_view GET_LATER = "GET /later HTTP/1.1\r\nHost: x\r\n\r\n";
 struct Deferred {
     RequestId request;
 
-    static void fill(void* /*ctx*/, HTTPResponse& response) {
-        response.set_body("done", "text/plain");
+    static void fill(void* /*ctx*/, HttpResponse& response) {
+        EXPECT_EQ(response.set_body("done", "text/plain"),
+                  HttpResponse::BodyResult::SET);
     }
 };
 
@@ -59,13 +60,14 @@ class PosixHttpTest : public ::testing::Test {
         service_ = std::make_unique<HttpService>(std::move(owned));
         ASSERT_TRUE(service_->add_route(
             "GET", "/hello",
-            [](const HTTPRequestView&, HTTPResponse& response) {
-                response.set_body("world", "text/plain");
+            [](const HttpRequestView&, HttpResponse& response) {
+                EXPECT_EQ(response.set_body("world", "text/plain"),
+                          HttpResponse::BodyResult::SET);
                 return Disposition::COMPLETE;
             }));
         ASSERT_TRUE(service_->add_route(
             "GET", "/later",
-            [this](const HTTPRequestView& request, HTTPResponse&) {
+            [this](const HttpRequestView& request, HttpResponse&) {
                 deferred_.request = request.request;
                 return Disposition::PENDING;
             }));
