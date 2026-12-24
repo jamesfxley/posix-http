@@ -22,20 +22,20 @@ headers under `emb_http/`.
 include(FetchContent)
 FetchContent_Declare(posix_http
     GIT_REPOSITORY https://github.com/jamesfxley/posix-http.git
-    GIT_TAG v0.1.0)  # pin the release you build against
+    GIT_TAG v0.2.0)  # pin the release you build against
 set(EMB_HTTP_PROFILE default CACHE STRING "")  # emb-http's sizing profile
 FetchContent_MakeAvailable(posix_http)
 
-target_link_libraries(app PRIVATE posix_http::tcp emb_http::http)
+target_link_libraries(app PRIVATE posix_http::core emb_http::core)
 ```
 
-`posix_http::tcp` links emb-http's transport interface; the application names
-`emb_http::http` for the service. The installed package finds emb-http through
-`find_package(emb_http)`:
+`posix_http::core` gives the transport and `posix_http/posix_http.hpp`; the
+application names `emb_http::core` for the service and `emb_http/emb_http.hpp`.
+The installed package finds emb-http through `find_package(emb_http)`:
 
 ```cmake
 find_package(posix_http CONFIG REQUIRED)
-target_link_libraries(app PRIVATE posix_http::tcp emb_http::http)
+target_link_libraries(app PRIVATE posix_http::core emb_http::core)
 ```
 
 The application gives the service a `PosixTransport` and calls `poll_once()`
