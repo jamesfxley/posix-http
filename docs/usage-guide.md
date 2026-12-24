@@ -76,8 +76,8 @@ changed interface:
 
 <!-- example: version_check -->
 ```cpp
-static_assert(posix_http::VERSION_MAJOR == 0 && posix_http::VERSION_MINOR == 1,
-              "written against posix_http 0.1");
+static_assert(posix_http::VERSION_MAJOR == 0 && posix_http::VERSION_MINOR == 2,
+              "written against posix_http 0.2");
 ```
 
 The literal is the consumer's statement of what it depends on. The version

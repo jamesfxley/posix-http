@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.26)
 
 include(cmake/house_bootstrap.cmake)
 
-project(posix_http VERSION 0.1.0 LANGUAGES CXX)
+project(posix_http VERSION 0.2.0 LANGUAGES CXX)
 
 house_cxx_common_settings(OFF)
 
